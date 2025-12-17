@@ -1,0 +1,41 @@
+version: "3.9"
+
+services:
+  cobbler:
+    build: .
+    container_name: cobbler
+    privileged: true
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      # Core Cobbler networking
+      - COBBLER_SERVER=${COBBLER_SERVER}
+      - COBBLER_NEXT_SERVER=${COBBLER_NEXT_SERVER}
+      # Default root password for kickstarts (crypt)
+      - DEFAULT_PASS=${DEFAULT_PASS}
+      # DHCP settings (used to render dhcp.template)
+      - DHCP_SUBNET=${DHCP_SUBNET}
+      - DHCP_NETMASK=${DHCP_NETMASK}
+      - DHCP_RANGE_START=${DHCP_RANGE_START}
+      - DHCP_RANGE_END=${DHCP_RANGE_END}
+      - DHCP_ROUTER=${DHCP_ROUTER}
+      - DHCP_DNS=${DHCP_DNS}
+      # Additional Cobbler tunables
+      - COBBLER_PXE_JUST_ONCE=${COBBLER_PXE_JUST_ONCE}
+    volumes:
+      - cobbler_etc:/etc/cobbler
+      - cobbler_var_lib:/var/lib/cobbler
+      - cobbler_www:/var/www/cobbler
+      - cobbler_tftp:/var/lib/tftpboot
+      - cobbler_logs:/var/log/cobbler
+      - /sys/fs/cgroup:/sys/fs/cgroup:ro
+    tmpfs:
+      - /run
+      - /tmp
+
+volumes:
+  cobbler_etc:
+  cobbler_var_lib:
+  cobbler_www:
+  cobbler_tftp:
+  cobbler_logs:

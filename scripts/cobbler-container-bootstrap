@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# This script runs at first boot inside the container via systemd.
+# It configures Cobbler settings based on environment vars and enables services.
+
+log() { echo "[bootstrap] $*"; }
+
+# Environment defaults
+COBBLER_SERVER=${COBBLER_SERVER:-$(hostname -I | awk '{print $1}')}
+COBBLER_NEXT_SERVER=${COBBLER_NEXT_SERVER:-$COBBLER_SERVER}
+DEFAULT_PASS=${DEFAULT_PASS:-$(openssl passwd -1 'ChangeMe!')}
+COBBLER_PXE_JUST_ONCE=${COBBLER_PXE_JUST_ONCE:-1}
+
+DHCP_SUBNET=${DHCP_SUBNET:-192.168.1.0}
+DHCP_NETMASK=${DHCP_NETMASK:-255.255.255.0}
+DHCP_RANGE_START=${DHCP_RANGE_START:-192.168.1.100}
+DHCP_RANGE_END=${DHCP_RANGE_END:-192.168.1.200}
+DHCP_ROUTER=${DHCP_ROUTER:-192.168.1.1}
+DHCP_DNS=${DHCP_DNS:-8.8.8.8}
+
+# Ensure required services are enabled
+systemctl enable cobblerd httpd rsyncd tftp.socket || true
+systemctl enable dhcpd || true
+
+# Start core services so we can run cobbler commands
+systemctl start httpd || true
+systemctl start tftp.socket || true
+systemctl start rsyncd || true
+systemctl start cobblerd || true
+
+# Wait for cobblerd socket
+for i in {1..30}; do
+  if ss -lnt | grep -q ":25151"; then
+    break
+  fi
+  sleep 1
+  [ $i -eq 30 ] && log "cobblerd did not start" && exit 1
+done
+
+# Update /etc/cobbler/settings.yaml
+SETTINGS=/etc/cobbler/settings.yaml
+if [ -f "$SETTINGS" ]; then
+  log "Configuring $SETTINGS"
+  sed -ri "s~^(\s*server:).*$~\1 ${COBBLER_SERVER}~" "$SETTINGS"
+  sed -ri "s~^(\s*next_server:).*$~\1 ${COBBLER_NEXT_SERVER}~" "$SETTINGS"
+  sed -ri "s~^(\s*manage_dhcp:).*$~\1 1~" "$SETTINGS"
+  sed -ri "s~^(\s*default_password_crypted:).*$~\1 \"${DEFAULT_PASS}\"~" "$SETTINGS"
+  sed -ri "s~^(\s*pxe_just_once:).*$~\1 ${COBBLER_PXE_JUST_ONCE}~" "$SETTINGS"
+fi
+
+# DHCP template
+DHCP_TMPL=/etc/cobbler/dhcp.template
+if [ -f "$DHCP_TMPL" ]; then
+  log "Rendering $DHCP_TMPL"
+  cat > "$DHCP_TMPL" <<EOF
+subnet ${DHCP_SUBNET} netmask ${DHCP_NETMASK} {
+  option routers             ${DHCP_ROUTER};
+  option domain-name-servers ${DHCP_DNS};
+  option subnet-mask         ${DHCP_NETMASK};
+  range dynamic-bootp        ${DHCP_RANGE_START} ${DHCP_RANGE_END};
+  default-lease-time         21600;
+  max-lease-time             43200;
+  next-server                $next_server;
+  filename                   "/pxelinux.0";
+}
+EOF
+fi
+
+# Sync Cobbler configuration
+log "Running cobbler sync"
+cobbler sync || true
+
+# Run cobbler check and log output
+log "Running cobbler check"
+cobbler check || true
+
+# Restart services to pick up generated configs
+systemctl restart cobblerd || true
+systemctl restart httpd || true
+systemctl restart rsyncd || true
+systemctl restart tftp.socket || true
+systemctl restart dhcpd || true
+
+log "Bootstrap complete."

@@ -1,0 +1,12 @@
+[Unit]
+Description=Cobbler container first-boot bootstrap
+After=network-online.target cobblerd.service httpd.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/cobbler-container-bootstrap
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
